@@ -11,8 +11,10 @@ jobs:
           distribution: 'temurin'
       - name: Accept Android SDK Licenses
         run: yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses || true
-      - name: Build Debug APK
-        run: gradle assembleDebug --no-daemon --no-build-cache
+      - name: Generate Wrapper 8.11.1 & Build APK
+        run: |
+          gradle wrapper --gradle-version 8.11.1
+          ./gradlew assembleDebug --no-daemon --no-build-cache
       - uses: actions/upload-artifact@v4
         with:
           name: MAC-Changer-Root-APK
