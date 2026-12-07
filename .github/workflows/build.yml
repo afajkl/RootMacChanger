@@ -12,10 +12,11 @@ jobs:
       - name: Accept Android SDK Licenses
         run: yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses || true
       - name: Install Gradle & Build APK
+        shell: bash
         run: |
-          wget -q https://gradle.org
-          unzip -q gradle-8.2-bin.zip
-          ./gradle-8.2/bin/gradle assembleDebug --no-daemon --no-build-cache
+          source "$HOME/.sdkman/bin/sdkman-init.sh"
+          sdk install gradle 8.2
+          gradle assembleDebug --no-daemon --no-build-cache
       - uses: actions/upload-artifact@v4
         with:
           name: MAC-Changer-Root-APK
