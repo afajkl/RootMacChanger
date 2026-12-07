@@ -1,0 +1,114 @@
+package com.custom.macchanger
+
+import android.content.Context
+import android.os.Bundle
+import android.widget.*
+import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.app.AppCompatActivity
+import com.google.android.material.textfield.TextInputEditText
+import java.io.DataOutputStream
+import kotlin.random.Random
+
+class MainActivity : AppCompatActivity() {
+    private lateinit var tvRealMac: TextView
+    private lateinit var tvCurrentMac: TextView
+    private lateinit var spinnerVendor: Spinner
+    private lateinit var etNewMac: TextInputEditText
+    private lateinit var layoutHistory: LinearLayout
+
+    private val vendors = mapOf("عشوائي عام" to "", "Samsung" to "02:16:3e", "Apple" to "02:23:6c", "Xiaomi" to "02:9e:c8", "Huawei" to "02:46:4b", "Intel" to "02:15:00")
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_main)
+        tvRealMac = findViewById(R.id.tvRealMac)
+        tvCurrentMac = findViewById(R.id.tvCurrentMac)
+        spinnerVendor = findViewById(R.id.spinnerVendor)
+        etNewMac = findViewById(R.id.etNewMac)
+        layoutHistory = findViewById(R.id.layoutHistory)
+
+        spinnerVendor.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, vendors.keys.toList())
+        initMacInfo()
+        loadHistory()
+
+        findViewById<Button>(R.id.btnGenerate).setOnClickListener {
+            etNewMac.setText(generateMac(vendors[spinnerVendor.selectedItem.toString()] ?: ""))
+        }
+        findViewById<Button>(R.id.btnApply).setOnClickListener {
+            val mac = etNewMac.text.toString().trim().lowercase()
+            if (isValidMac(mac)) applyAndPersistMac(mac) else Toast.makeText(this, "صيغة الماك غير صحيحة", Toast.LENGTH_SHORT).show()
+        }
+        findViewById<Button>(R.id.btnSaveProfile).setOnClickListener {
+            val mac = etNewMac.text.toString().trim().lowercase()
+            if (isValidMac(mac)) showSaveDialog(mac) else Toast.makeText(this, "أدخل ماك صحيح أولاً", Toast.LENGTH_SHORT).show()
+        }
+        findViewById<Button>(R.id.btnRestore).setOnClickListener { restoreRealMac() }
+    }
+
+    private fun initMacInfo() {
+        val prefs = getSharedPreferences("mac_prefs", Context.MODE_PRIVATE)
+        val currentMac = try { Runtime.getRuntime().exec(arrayOf("su", "-c", "cat /sys/class/net/wlan0/address")).inputStream.bufferedReader().readText().trim() } catch (e: Exception) { "لا يوجد روت" }
+        if (!prefs.contains("real_mac") && currentMac.contains(":")) prefs.edit().putString("real_mac", currentMac).apply()
+        tvRealMac.text = "الماك الأصلي: ${prefs.getString("real_mac", "غير معروف")}"
+        tvCurrentMac.text = "الماك الحالي: $currentMac"
+    }
+
+    private fun generateMac(prefix: String): String {
+        val hex = "0123456789abcdef"; val even = "02468ace"; val sb = StringBuilder()
+        if (prefix.isNotEmpty()) sb.append(prefix) else sb.append(hex[Random.nextInt(16)]).append(even[Random.nextInt(8)])
+        val count = if (prefix.isNotEmpty()) 3 else 5
+        for (i in 1..count) sb.append(":").append(hex[Random.nextInt(16)]).append(hex[Random.nextInt(16)])
+        return sb.toString()
+    }
+
+    private fun isValidMac(mac: String) = Regex("^[0-9a-f][02468ace]:([0-9a-f]{2}:){4}[0-9a-f]{2}$").matches(mac)
+
+    private fun applyAndPersistMac(mac: String) {
+        try {
+            val script = "#!/system/bin/sh\nsleep 15\nip link set wlan0 down\nip link set wlan0 address $mac\nip link set wlan0 up"
+            val p = Runtime.getRuntime().exec("su")
+            DataOutputStream(p.outputStream).apply {
+                writeBytes("ip link set wlan0 down\nip link set wlan0 address $mac\nip link set wlan0 up\nmkdir -p /data/adb/service.d\ncat << 'EOF' > /data/adb/service.d/fix_mac.sh\n$script\nEOF\nchmod 755 /data/adb/service.d/fix_mac.sh\nexit\n")
+                flush()
+            }
+            p.waitFor()
+            initMacInfo()
+            Toast.makeText(this, "تم التغيير والتثبيت بنجاح", Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) { Toast.makeText(this, "فشل الروت", Toast.LENGTH_SHORT).show() }
+    }
+
+    private fun restoreRealMac() {
+        val real = getSharedPreferences("mac_prefs", Context.MODE_PRIVATE).getString("real_mac", "") ?: return
+        try {
+            val p = Runtime.getRuntime().exec("su")
+            DataOutputStream(p.outputStream).apply {
+                writeBytes("ip link set wlan0 down\nip link set wlan0 address $real\nip link set wlan0 up\nrm -f /data/adb/service.d/fix_mac.sh\nexit\n")
+                flush()
+            }
+            p.waitFor()
+            initMacInfo()
+            Toast.makeText(this, "تمت الاستعادة", Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) {}
+    }
+
+    private fun showSaveDialog(mac: String) {
+        val input = EditText(this).apply { hint = "الاسم" }
+        AlertDialog.Builder(this).setTitle("حفظ").setView(input).setPositiveButton("حفظ") { _, _ ->
+            getSharedPreferences("mac_history", Context.MODE_PRIVATE).edit().putString(input.text.toString().ifEmpty { "ماك" }, mac).apply()
+            loadHistory()
+        }.setNegativeButton("إلغاء", null).show()
+    }
+
+    private fun loadHistory() {
+        layoutHistory.removeAllViews()
+        val all = getSharedPreferences("mac_history", Context.MODE_PRIVATE).all
+        if (all.isEmpty()) { layoutHistory.addView(TextView(this).apply { text = "لا يوجد سجل" }); return }
+        for ((k, v) in all) {
+            layoutHistory.addView(Button(this, null, android.R.attr.borderlessButtonStyle).apply {
+                text = "$k -> $v"
+                setOnClickListener { etNewMac.setText(v.toString()) }
+                setOnLongClickListener { getSharedPreferences("mac_history", Context.MODE_PRIVATE).edit().remove(k).apply(); loadHistory(); true }
+            })
+        }
+    }
+}
