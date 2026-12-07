@@ -2,6 +2,8 @@ package com.custom.macchanger
 
 import android.content.Context
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.widget.*
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
@@ -15,6 +17,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var spinnerVendor: Spinner
     private lateinit var etNewMac: TextInputEditText
     private lateinit var layoutHistory: LinearLayout
+
+    private val wifiNvPath = "/mnt/vendor/nvdata/APCFG/APRDEB/WIFI"
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     private val vendors = mapOf(
         "عشوائي عام" to "",
@@ -56,14 +61,25 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btnRestore).setOnClickListener { restoreRealMac() }
     }
 
+    private fun macToHexEscapes(mac: String): String {
+        return mac.split(":").joinToString("") { "\\x$it" }
+    }
+
+    private fun readWlanMac(): String {
+        return try {
+            Runtime.getRuntime().exec(arrayOf("su", "-c", "cat /sys/class/net/wlan0/address 2>/dev/null"))
+                .inputStream.bufferedReader().readText().trim().lowercase()
+        } catch (e: Exception) {
+            ""
+        }
+    }
+
     private fun initMacInfo() {
         val prefs = getSharedPreferences("mac_prefs", Context.MODE_PRIVATE)
-        val currentMac = try {
-            Runtime.getRuntime().exec(arrayOf("su", "-c", "cat /sys/class/net/wlan0/address"))
-                .inputStream.bufferedReader().readText().trim()
-        } catch (e: Exception) { "لا يوجد روت" }
-        if (!prefs.contains("real_mac") && currentMac.contains(":")) {
-            prefs.edit().putString("real_mac", currentMac).apply()
+        val rawMac = readWlanMac()
+        val currentMac = if (rawMac.contains(":")) rawMac else "غير متاح أو بلا روت"
+        if (!prefs.contains("real_mac") && rawMac.contains(":")) {
+            prefs.edit().putString("real_mac", rawMac).apply()
         }
         tvRealMac.text = "الماك الأصلي: ${prefs.getString("real_mac", "غير معروف")}"
         tvCurrentMac.text = "الماك الحالي: $currentMac"
@@ -84,7 +100,20 @@ class MainActivity : AppCompatActivity() {
     private fun applyMac(mac: String, persistOnBoot: Boolean) {
         try {
             getSharedPreferences("mac_prefs", Context.MODE_PRIVATE).edit().putString("active_mac", mac).apply()
-            val script = "#!/system/bin/sh\nsleep 15\nip link set wlan0 down\nip link set wlan0 address $mac\nip link set wlan0 up"
+            val hexEscapes = macToHexEscapes(mac)
+            val bootScript = """
+                #!/system/bin/sh
+                sleep 15
+                if [ -e "$wifiNvPath" ]; then
+                  chmod 660 "$wifiNvPath" 2>/dev/null || true
+                  printf "$hexEscapes" | dd of="$wifiNvPath" bs=1 seek=4 count=6 conv=notrunc 2>/dev/null
+                  chmod 444 "$wifiNvPath" 2>/dev/null || true
+                fi
+                ip link set wlan0 down
+                ip link set wlan0 address $mac
+                ip link set wlan0 up
+            """.trimIndent()
+
             val p = Runtime.getRuntime().exec("su")
             DataOutputStream(p.outputStream).apply {
                 writeBytes("settings put global wifi_connected_mac_randomization_enabled 0\n")
@@ -92,9 +121,15 @@ class MainActivity : AppCompatActivity() {
                 writeBytes("cmd wifi force-hi-perf-mode enabled\n")
                 writeBytes("dumpsys deviceidle whitelist +$packageName\n")
                 writeBytes("cmd appops set $packageName RUN_ANY_IN_BACKGROUND allow\n")
-                writeBytes("ip link set wlan0 down\nip link set wlan0 address $mac\nip link set wlan0 up\n")
+                if (!persistOnBoot) {
+                    writeBytes("cmd wifi disconnect 2>/dev/null || true\n")
+                }
+                writeBytes("ip link set wlan0 down\n")
+                writeBytes("ip link set wlan0 address $mac\n")
+                writeBytes("ip link set wlan0 up\n")
                 if (persistOnBoot) {
-                    writeBytes("mkdir -p /data/adb/service.d\ncat << 'EOF' > /data/adb/service.d/fix_mac.sh\n$script\nEOF\nchmod 755 /data/adb/service.d/fix_mac.sh\n")
+                    writeBytes("if [ -e \"$wifiNvPath\" ]; then chmod 660 \"$wifiNvPath\" 2>/dev/null || true; printf \"$hexEscapes\" | dd of=\"$wifiNvPath\" bs=1 seek=4 count=6 conv=notrunc 2>/dev/null; chmod 444 \"$wifiNvPath\" 2>/dev/null || true; fi\n")
+                    writeBytes("mkdir -p /data/adb/service.d\ncat << 'EOF' > /data/adb/service.d/fix_mac.sh\n$bootScript\nEOF\nchmod 755 /data/adb/service.d/fix_mac.sh\n")
                 } else {
                     writeBytes("rm -f /data/adb/service.d/fix_mac.sh\n")
                 }
@@ -103,12 +138,21 @@ class MainActivity : AppCompatActivity() {
             }
             p.waitFor()
             initMacInfo()
-            val msg = if (persistOnBoot) {
-                "تم التغيير والتثبيت في النواة (عند الإقلاع)!"
+
+            val baseMsg = if (persistOnBoot) {
+                "تم التغيير وتحديث NVData وتثبيت الإقلاع!"
             } else {
-                "تم التغيير والهاتف شغال فقط (دون تثبيت عند الإقلاع)"
+                "تم تطبيق الماك على wlan0 (دون تثبيت عند الإقلاع)"
             }
-            Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, baseMsg, Toast.LENGTH_SHORT).show()
+
+            mainHandler.postDelayed({
+                initMacInfo()
+                val actual = readWlanMac()
+                if (actual.isNotEmpty() && actual != mac) {
+                    Toast.makeText(this, "تنبيه: الماك الفعلي الآن $actual", Toast.LENGTH_LONG).show()
+                }
+            }, 3000)
         } catch (e: Exception) {
             Toast.makeText(this, "فشل الروت", Toast.LENGTH_SHORT).show()
         }
@@ -119,9 +163,13 @@ class MainActivity : AppCompatActivity() {
         val real = prefs.getString("real_mac", "") ?: return
         try {
             prefs.edit().remove("active_mac").apply()
+            val hexEscapes = if (isValidMac(real)) macToHexEscapes(real) else ""
             val p = Runtime.getRuntime().exec("su")
             DataOutputStream(p.outputStream).apply {
                 writeBytes("settings put global wifi_connected_mac_randomization_enabled 1\n")
+                if (hexEscapes.isNotEmpty()) {
+                    writeBytes("if [ -e \"$wifiNvPath\" ]; then chmod 660 \"$wifiNvPath\" 2>/dev/null || true; printf \"$hexEscapes\" | dd of=\"$wifiNvPath\" bs=1 seek=4 count=6 conv=notrunc 2>/dev/null; chmod 444 \"$wifiNvPath\" 2>/dev/null || true; fi\n")
+                }
                 writeBytes("ip link set wlan0 down\nip link set wlan0 address $real\nip link set wlan0 up\nrm -f /data/adb/service.d/fix_mac.sh\nexit\n")
                 flush()
             }
