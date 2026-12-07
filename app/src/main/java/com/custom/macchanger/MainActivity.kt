@@ -16,7 +16,14 @@ class MainActivity : AppCompatActivity() {
     private lateinit var etNewMac: TextInputEditText
     private lateinit var layoutHistory: LinearLayout
 
-    private val vendors = mapOf("عشوائي عام" to "", "Samsung" to "02:16:3e", "Apple" to "02:23:6c", "Xiaomi" to "02:9e:c8", "Huawei" to "02:46:4b", "Intel" to "02:15:00")
+    private val vendors = mapOf(
+        "عشوائي عام" to "",
+        "Samsung" to "02:16:3e",
+        "Apple" to "02:23:6c",
+        "Xiaomi" to "02:9e:c8",
+        "Huawei" to "02:46:4b",
+        "Intel" to "02:15:00"
+    )
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -34,9 +41,13 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btnGenerate).setOnClickListener {
             etNewMac.setText(generateMac(vendors[spinnerVendor.selectedItem.toString()] ?: ""))
         }
+        findViewById<Button>(R.id.btnApplyRuntime).setOnClickListener {
+            val mac = etNewMac.text.toString().trim().lowercase()
+            if (isValidMac(mac)) applyMac(mac, persistOnBoot = false) else Toast.makeText(this, "صيغة الماك غير صحيحة", Toast.LENGTH_SHORT).show()
+        }
         findViewById<Button>(R.id.btnApply).setOnClickListener {
             val mac = etNewMac.text.toString().trim().lowercase()
-            if (isValidMac(mac)) applyAndPersistMac(mac) else Toast.makeText(this, "صيغة الماك غير صحيحة", Toast.LENGTH_SHORT).show()
+            if (isValidMac(mac)) applyMac(mac, persistOnBoot = true) else Toast.makeText(this, "صيغة الماك غير صحيحة", Toast.LENGTH_SHORT).show()
         }
         findViewById<Button>(R.id.btnSaveProfile).setOnClickListener {
             val mac = etNewMac.text.toString().trim().lowercase()
@@ -47,14 +58,21 @@ class MainActivity : AppCompatActivity() {
 
     private fun initMacInfo() {
         val prefs = getSharedPreferences("mac_prefs", Context.MODE_PRIVATE)
-        val currentMac = try { Runtime.getRuntime().exec(arrayOf("su", "-c", "cat /sys/class/net/wlan0/address")).inputStream.bufferedReader().readText().trim() } catch (e: Exception) { "لا يوجد روت" }
-        if (!prefs.contains("real_mac") && currentMac.contains(":")) prefs.edit().putString("real_mac", currentMac).apply()
+        val currentMac = try {
+            Runtime.getRuntime().exec(arrayOf("su", "-c", "cat /sys/class/net/wlan0/address"))
+                .inputStream.bufferedReader().readText().trim()
+        } catch (e: Exception) { "لا يوجد روت" }
+        if (!prefs.contains("real_mac") && currentMac.contains(":")) {
+            prefs.edit().putString("real_mac", currentMac).apply()
+        }
         tvRealMac.text = "الماك الأصلي: ${prefs.getString("real_mac", "غير معروف")}"
         tvCurrentMac.text = "الماك الحالي: $currentMac"
     }
 
     private fun generateMac(prefix: String): String {
-        val hex = "0123456789abcdef"; val even = "02468ace"; val sb = StringBuilder()
+        val hex = "0123456789abcdef"
+        val even = "02468ace"
+        val sb = StringBuilder()
         if (prefix.isNotEmpty()) sb.append(prefix) else sb.append(hex[Random.nextInt(16)]).append(even[Random.nextInt(8)])
         val count = if (prefix.isNotEmpty()) 3 else 5
         for (i in 1..count) sb.append(":").append(hex[Random.nextInt(16)]).append(hex[Random.nextInt(16)])
@@ -63,28 +81,37 @@ class MainActivity : AppCompatActivity() {
 
     private fun isValidMac(mac: String) = Regex("^[0-9a-f][02468ace]:([0-9a-f]{2}:){4}[0-9a-f]{2}$").matches(mac)
 
-    private fun applyAndPersistMac(mac: String) {
+    private fun applyMac(mac: String, persistOnBoot: Boolean) {
         try {
             getSharedPreferences("mac_prefs", Context.MODE_PRIVATE).edit().putString("active_mac", mac).apply()
             val script = "#!/system/bin/sh\nsleep 15\nip link set wlan0 down\nip link set wlan0 address $mac\nip link set wlan0 up"
             val p = Runtime.getRuntime().exec("su")
             DataOutputStream(p.outputStream).apply {
-                // 1. إيقاف الماك العشوائي في النظام تلقائياً لعدم التأثير على الماك الجديد
                 writeBytes("settings put global wifi_connected_mac_randomization_enabled 0\n")
                 writeBytes("settings put global wifi_scan_always_enabled 0\n")
                 writeBytes("cmd wifi force-hi-perf-mode enabled\n")
-                // 2. استثناء التطبيق من قيود البطارية للعمل في الخلفية دائماً
                 writeBytes("dumpsys deviceidle whitelist +$packageName\n")
                 writeBytes("cmd appops set $packageName RUN_ANY_IN_BACKGROUND allow\n")
-                // 3. تغيير فوري في النواة وتثبيت عند الإقلاع
                 writeBytes("ip link set wlan0 down\nip link set wlan0 address $mac\nip link set wlan0 up\n")
-                writeBytes("mkdir -p /data/adb/service.d\ncat << 'EOF' > /data/adb/service.d/fix_mac.sh\n$script\nEOF\nchmod 755 /data/adb/service.d/fix_mac.sh\nexit\n")
+                if (persistOnBoot) {
+                    writeBytes("mkdir -p /data/adb/service.d\ncat << 'EOF' > /data/adb/service.d/fix_mac.sh\n$script\nEOF\nchmod 755 /data/adb/service.d/fix_mac.sh\n")
+                } else {
+                    writeBytes("rm -f /data/adb/service.d/fix_mac.sh\n")
+                }
+                writeBytes("exit\n")
                 flush()
             }
             p.waitFor()
             initMacInfo()
-            Toast.makeText(this, "تم التغيير والتثبيت الدائم بنجاح!", Toast.LENGTH_SHORT).show()
-        } catch (e: Exception) { Toast.makeText(this, "فشل الروت", Toast.LENGTH_SHORT).show() }
+            val msg = if (persistOnBoot) {
+                "تم التغيير والتثبيت في النواة (عند الإقلاع)!"
+            } else {
+                "تم التغيير والهاتف شغال فقط (دون تثبيت عند الإقلاع)"
+            }
+            Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) {
+            Toast.makeText(this, "فشل الروت", Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun restoreRealMac() {
@@ -115,12 +142,19 @@ class MainActivity : AppCompatActivity() {
     private fun loadHistory() {
         layoutHistory.removeAllViews()
         val all = getSharedPreferences("mac_history", Context.MODE_PRIVATE).all
-        if (all.isEmpty()) { layoutHistory.addView(TextView(this).apply { text = "لا يوجد سجل" }); return }
+        if (all.isEmpty()) {
+            layoutHistory.addView(TextView(this).apply { text = "لا يوجد سجل" })
+            return
+        }
         for ((k, v) in all) {
             layoutHistory.addView(Button(this, null, android.R.attr.borderlessButtonStyle).apply {
                 text = "$k -> $v"
                 setOnClickListener { etNewMac.setText(v.toString()) }
-                setOnLongClickListener { getSharedPreferences("mac_history", Context.MODE_PRIVATE).edit().remove(k).apply(); loadHistory(); true }
+                setOnLongClickListener {
+                    getSharedPreferences("mac_history", Context.MODE_PRIVATE).edit().remove(k).apply()
+                    loadHistory()
+                    true
+                }
             })
         }
     }

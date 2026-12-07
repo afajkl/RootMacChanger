@@ -119,12 +119,20 @@
                 </LinearLayout>
 
                 <Button
+                    android:id="@+id/btnApplyRuntime"
+                    android:layout_width="match_parent"
+                    android:layout_height="50dp"
+                    android:layout_marginTop="10dp"
+                    android:backgroundTint="#2E7D32"
+                    android:text="تطبيق الآن (والهاتف شغال فقط)" />
+
+                <Button
                     android:id="@+id/btnApply"
                     android:layout_width="match_parent"
-                    android:layout_height="52dp"
+                    android:layout_height="50dp"
                     android:layout_marginTop="8dp"
                     android:backgroundTint="#1976D2"
-                    android:text="تطبيق وتثبيت في النواة" />
+                    android:text="تطبيق وتثبيت في النواة (عند الإقلاع)" />
 
                 <Button
                     android:id="@+id/btnRestore"
