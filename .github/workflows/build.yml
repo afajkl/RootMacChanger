@@ -11,12 +11,8 @@ jobs:
           distribution: 'temurin'
       - name: Accept Android SDK Licenses
         run: yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses || true
-      - name: Install Gradle & Build APK
-        shell: bash
-        run: |
-          source "$HOME/.sdkman/bin/sdkman-init.sh"
-          sdk install gradle 8.2
-          gradle assembleDebug --no-daemon --no-build-cache
+      - name: Build Debug APK
+        run: gradle assembleDebug --no-daemon --no-build-cache
       - uses: actions/upload-artifact@v4
         with:
           name: MAC-Changer-Root-APK
