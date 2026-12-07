@@ -65,23 +65,36 @@ class MainActivity : AppCompatActivity() {
 
     private fun applyAndPersistMac(mac: String) {
         try {
+            getSharedPreferences("mac_prefs", Context.MODE_PRIVATE).edit().putString("active_mac", mac).apply()
             val script = "#!/system/bin/sh\nsleep 15\nip link set wlan0 down\nip link set wlan0 address $mac\nip link set wlan0 up"
             val p = Runtime.getRuntime().exec("su")
             DataOutputStream(p.outputStream).apply {
-                writeBytes("ip link set wlan0 down\nip link set wlan0 address $mac\nip link set wlan0 up\nmkdir -p /data/adb/service.d\ncat << 'EOF' > /data/adb/service.d/fix_mac.sh\n$script\nEOF\nchmod 755 /data/adb/service.d/fix_mac.sh\nexit\n")
+                // 1. إيقاف الماك العشوائي في النظام تلقائياً لعدم التأثير على الماك الجديد
+                writeBytes("settings put global wifi_connected_mac_randomization_enabled 0\n")
+                writeBytes("settings put global wifi_scan_always_enabled 0\n")
+                writeBytes("cmd wifi force-hi-perf-mode enabled\n")
+                // 2. استثناء التطبيق من قيود البطارية للعمل في الخلفية دائماً
+                writeBytes("dumpsys deviceidle whitelist +$packageName\n")
+                writeBytes("cmd appops set $packageName RUN_ANY_IN_BACKGROUND allow\n")
+                // 3. تغيير فوري في النواة وتثبيت عند الإقلاع
+                writeBytes("ip link set wlan0 down\nip link set wlan0 address $mac\nip link set wlan0 up\n")
+                writeBytes("mkdir -p /data/adb/service.d\ncat << 'EOF' > /data/adb/service.d/fix_mac.sh\n$script\nEOF\nchmod 755 /data/adb/service.d/fix_mac.sh\nexit\n")
                 flush()
             }
             p.waitFor()
             initMacInfo()
-            Toast.makeText(this, "تم التغيير والتثبيت بنجاح", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "تم التغيير والتثبيت الدائم بنجاح!", Toast.LENGTH_SHORT).show()
         } catch (e: Exception) { Toast.makeText(this, "فشل الروت", Toast.LENGTH_SHORT).show() }
     }
 
     private fun restoreRealMac() {
-        val real = getSharedPreferences("mac_prefs", Context.MODE_PRIVATE).getString("real_mac", "") ?: return
+        val prefs = getSharedPreferences("mac_prefs", Context.MODE_PRIVATE)
+        val real = prefs.getString("real_mac", "") ?: return
         try {
+            prefs.edit().remove("active_mac").apply()
             val p = Runtime.getRuntime().exec("su")
             DataOutputStream(p.outputStream).apply {
+                writeBytes("settings put global wifi_connected_mac_randomization_enabled 1\n")
                 writeBytes("ip link set wlan0 down\nip link set wlan0 address $real\nip link set wlan0 up\nrm -f /data/adb/service.d/fix_mac.sh\nexit\n")
                 flush()
             }
