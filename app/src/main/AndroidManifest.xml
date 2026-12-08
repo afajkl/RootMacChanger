@@ -23,5 +23,8 @@
                 <action android:name="android.net.wifi.WIFI_STATE_CHANGED" />
             </intent-filter>
         </receiver>
-    </application>
+            <meta-data android:name="xposedmodule" android:value="true" />
+        <meta-data android:name="xposeddescription" android:value="RootMacChanger MAC Spoof Hook" />
+        <meta-data android:name="xposedminversion" android:value="82" />
+</application>
 </manifest>
