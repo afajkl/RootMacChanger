@@ -19,13 +19,8 @@ jobs:
           distribution: 'temurin'
 
       - name: Setup Android SDK
+        continue-on-error: true
         uses: android-actions/setup-android@v3
-        with:
-          accept-android-sdk-licenses: true
-          packages: |
-            platform-tools
-            platforms;android-34
-            build-tools;34.0.0
 
       - name: Build with Gradle
         run: |
@@ -51,7 +46,7 @@ jobs:
           fi
           if [ -n "$KEYSTORE_B64" ]; then
             echo "$KEYSTORE_B64" | base64 -d > release.keystore
-            BUILD_TOOLS=$(ls -d "$ANDROID_HOME/build-tools"/* 2>/dev/null | sort -V | tail -n 1)
+            BUILD_TOOLS=$(ls -d "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools"/* 2>/dev/null | sort -V | tail -n 1)
             "$BUILD_TOOLS/zipalign" -p -f 4 "$APK_PATH" aligned.apk
             "$BUILD_TOOLS/apksigner" sign \
               --ks release.keystore \
