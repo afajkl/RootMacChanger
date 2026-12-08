@@ -20,6 +20,9 @@ jobs:
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          api-level: 34
+          build-tools: 34.0.0
 
       - name: Build with Gradle
         run: |
@@ -39,9 +42,13 @@ jobs:
         run: |
           APK_PATH=$(find . -name "*.apk" -not -path "*/build/intermediates/*" | head -n 1)
           echo "Found APK: $APK_PATH"
-          if [ -n "$KEYSTORE_B64" ] && [ -n "$APK_PATH" ]; then
+          if [ -z "$APK_PATH" ]; then
+            echo "No APK generated"
+            exit 1
+          fi
+          if [ -n "$KEYSTORE_B64" ]; then
             echo "$KEYSTORE_B64" | base64 -d > release.keystore
-            BUILD_TOOLS=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -n 1)
+            BUILD_TOOLS=$(ls -d "$ANDROID_HOME/build-tools"/* 2>/dev/null | sort -V | tail -n 1)
             "$BUILD_TOOLS/zipalign" -p -f 4 "$APK_PATH" aligned.apk
             "$BUILD_TOOLS/apksigner" sign \
               --ks release.keystore \
